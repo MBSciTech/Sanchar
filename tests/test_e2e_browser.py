@@ -282,14 +282,20 @@ def test_two_browser_chat_and_concurrent_file_transfer(live_server):
             # Verify inline file-transfer event appeared in chat
             assert receiver.locator("#chat-messages .chat-file-event").count() >= 1
 
+            # 4b. Collapse and expand right-side chat drawer
+            sender.click("#btn-collapse-chat")
+            sender.wait_for_selector("#chat-panel.collapsed", state="attached", timeout=5000)
+            sender.click("#btn-toggle-chat")
+            sender.wait_for_selector("#chat-panel:not(.collapsed)", timeout=5000)
+
             # 5. Session termination clears chat history
             sender.click("#btn-close-session")
-            sender.wait_for_selector("#chat-panel.hidden", timeout=10000)
+            sender.wait_for_selector("#chat-panel.hidden", state="hidden", timeout=10000)
             assert sender.locator("#chat-messages .chat-msg").count() == 0
 
             # Receiver sees disconnected state
             receiver.wait_for_function(
-                "() => document.querySelector('#chat-status-pill').textContent.includes('Disconnected')",
+                "() => document.querySelector('#chat-status-pill').textContent.includes('Offline')",
                 timeout=10000,
             )
 

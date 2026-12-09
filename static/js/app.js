@@ -51,12 +51,22 @@ const state = {
   qrStream: null,
   qrScanRaf: null,
   startedChatTransfers: new Set(),
+  chatCollapsed: false,
+  unreadChatCount: 0,
 };
 
 let chatUI = null;
 const chatManager = new ChatManager({
   localSenderId: state.deviceLabel,
-  onMessageAdded: (entry) => chatUI?.appendMessage(entry),
+  onMessageAdded: (entry) => {
+    chatUI?.appendMessage(entry);
+    if (state.chatCollapsed && entry.direction === "in" && entry.type === CHAT_TYPES.CHAT_MESSAGE) {
+      state.unreadChatCount += 1;
+      const badge = $("chat-unread-badge");
+      badge.textContent = String(state.unreadChatCount);
+      badge.classList.remove("hidden");
+    }
+  },
   onMessageUpdated: (entry) => chatUI?.updateMessage(entry),
   onTypingChanged: (isTyping, label) => chatUI?.setTypingIndicator(isTyping, label),
   onConnectionChanged: (connected) => chatUI?.setConnectionState(connected),
@@ -513,7 +523,10 @@ function attachTransferEngine(dc) {
 
       $("transfer-dashboard").classList.remove("hidden");
       $("transfer-file-name").textContent = `${p.fileName} (${(p.fileIndex || 0) + 1}/${p.totalFiles || 1})`;
-      $("transfer-progress-fill").style.width = `${p.percentage.toFixed(1)}%`;
+      const fill = $("transfer-progress-fill");
+      fill.style.width = `${p.percentage.toFixed(1)}%`;
+      fill.classList.toggle("is-active", p.percentage < 100);
+      fill.classList.toggle("is-complete", p.percentage >= 100);
       $("stat-percent").textContent = `${p.percentage.toFixed(1)}%`;
       $("stat-speed").textContent = formatSpeed(p.currentSpeed);
       $("stat-transferred").textContent = `${formatBytes(p.transferred)} / ${formatBytes(p.fileSize)}`;
@@ -658,8 +671,12 @@ async function closeCurrentSession() {
   state.localSasConfirmed = false;
   state.remoteSasConfirmed = false;
   state.startedChatTransfers.clear();
+  state.chatCollapsed = false;
+  state.unreadChatCount = 0;
   chatManager.clearSession();
   $("chat-panel").classList.add("hidden");
+  $("btn-toggle-chat").classList.add("hidden");
+  $("chat-unread-badge").classList.add("hidden");
 
   $("pairing-active").classList.add("hidden");
   $("pairing-empty").classList.remove("hidden");
@@ -760,6 +777,20 @@ function bindEvents() {
     await state.transferEngine?.cancel();
   });
 
+  const toggleChatDrawer = (forceCollapse = null) => {
+    const panel = $("chat-panel");
+    const nextCollapsed = forceCollapse !== null ? forceCollapse : !state.chatCollapsed;
+    state.chatCollapsed = nextCollapsed;
+    panel.classList.toggle("collapsed", nextCollapsed);
+    $("btn-toggle-chat").setAttribute("aria-expanded", String(!nextCollapsed));
+    if (!nextCollapsed) {
+      state.unreadChatCount = 0;
+      $("chat-unread-badge").classList.add("hidden");
+    }
+  };
+  $("btn-toggle-chat").addEventListener("click", () => toggleChatDrawer());
+  $("btn-collapse-chat").addEventListener("click", () => toggleChatDrawer(true));
+
   // Settings Modal
   const dialog = $("settings-dialog");
   $("btn-settings").addEventListener("click", async () => {
@@ -805,6 +836,7 @@ function checkUrlFragmentInvite() {
 chatUI = new ChatUI({
   elements: {
     panel: $("chat-panel"),
+    toggleBtn: $("btn-toggle-chat"),
     statusPill: $("chat-status-pill"),
     typingIndicator: $("chat-typing-indicator"),
     list: $("chat-messages"),

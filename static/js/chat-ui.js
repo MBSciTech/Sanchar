@@ -88,10 +88,13 @@ export class ChatUI {
   setConnectionState(connected) {
     this.el.input.disabled = !connected;
     this.el.sendBtn.disabled = !connected;
-    this.el.statusPill.textContent = connected ? "Encrypted Chat Ready" : "Disconnected";
+    this.el.statusPill.textContent = connected ? "Online" : "Offline";
     this.el.statusPill.className = `chat-status-pill ${connected ? "online" : "offline"}`;
     if (connected) {
       this.el.panel.classList.remove("hidden");
+      this.el.panel.classList.remove("collapsed");
+      this.el.toggleBtn?.classList.remove("hidden");
+      this.el.toggleBtn?.setAttribute("aria-expanded", "true");
     }
   }
 
