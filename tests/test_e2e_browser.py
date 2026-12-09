@@ -303,3 +303,66 @@ def test_two_browser_chat_and_concurrent_file_transfer(live_server):
             assert receiver_errors == [], f"Receiver page errors: {receiver_errors}"
 
             browser.close()
+
+
+@pytest.mark.skipif(not os.path.exists(CHROME_PATH), reason="Chrome executable not found")
+def test_regenerate_resets_sas_and_transfers_cleanly(live_server):
+    from playwright.sync_api import sync_playwright
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src_file = Path(tmpdir) / "regen_test.bin"
+        payload = os.urandom(512 * 1024)
+        src_file.write_bytes(payload)
+        expected_sha_prefix = hashlib.sha256(payload).hexdigest()[:16]
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=CHROME_PATH, headless=True)
+            sender = browser.new_context().new_page()
+            receiver = browser.new_context(accept_downloads=True).new_page()
+
+            sender.goto(live_server, wait_until="networkidle")
+            receiver.goto(live_server, wait_until="networkidle")
+
+            # Initial session + pairing + SAS
+            sender.set_input_files("#file-input", str(src_file))
+            sender.click("#btn-create-session")
+            sender.wait_for_selector("#pairing-active:not(.hidden)", timeout=10000)
+            code1 = sender.text_content("#pairing-code").strip()
+
+            receiver.click("#tab-receive")
+            receiver.fill("#input-code", code1)
+            receiver.click("#btn-join-code")
+
+            sender.wait_for_selector("#approval-banner:not(.hidden)", timeout=10000)
+            sender.click("#btn-approve")
+            sender.wait_for_selector("#sender-sas-box:not(.hidden)", timeout=10000)
+            sas1 = sender.text_content("#sender-sas-code").strip()
+            sender.click("#btn-sender-confirm-sas")
+
+            # Now click Regenerate!
+            sender.click("#btn-regenerate")
+            sender.wait_for_selector("#sender-sas-box.hidden", state="hidden", timeout=5000)
+            code2 = sender.text_content("#pairing-code").strip()
+
+            # Receiver joins with the regenerated code
+            receiver.fill("#input-code", code2)
+            receiver.click("#btn-join-code")
+
+            sender.wait_for_selector("#approval-banner:not(.hidden)", timeout=10000)
+            sender.click("#btn-approve")
+
+            sender.wait_for_selector("#sender-sas-box:not(.hidden)", timeout=10000)
+            receiver.wait_for_selector("#receiver-sas-box:not(.hidden)", timeout=10000)
+            sas2_sender = sender.text_content("#sender-sas-code").strip()
+            sas2_receiver = receiver.text_content("#receiver-sas-code").strip()
+
+            assert sas2_sender == sas2_receiver
+            assert sas2_sender != sas1
+            assert sender.is_enabled("#btn-sender-confirm-sas")
+
+            receiver.click("#btn-receiver-confirm-sas")
+            sender.click("#btn-sender-confirm-sas")
+
+            receiver.wait_for_selector("#completed-files-list .file-item", timeout=20000)
+            assert expected_sha_prefix in receiver.text_content("#completed-files-list")
+            browser.close()

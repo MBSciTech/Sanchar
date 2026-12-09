@@ -44,12 +44,18 @@ export class PeerConnectionManager {
     this._pendingCandidates = [];
     this._remoteDescSet = false;
     this._pingTimer = null;
+    this._reconnectTimer = null;
+    this._reconnectAttempts = 0;
     this._closed = false;
   }
 
   async connectSignaling() {
     if (!this.iceConfig) {
       this.iceConfig = await fetchIceConfig();
+    }
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
     }
 
     return new Promise((resolve, reject) => {
@@ -77,6 +83,7 @@ export class PeerConnectionManager {
         }
 
         if (msg.type === "auth_ok") {
+          this._reconnectAttempts = 0;
           if (!settled) {
             settled = true;
             this._startPing();
@@ -109,9 +116,22 @@ export class PeerConnectionManager {
         this._stopPing();
         if (!this._closed) {
           this.onSignalingEvent({ type: "ws_closed" });
+          this._scheduleReconnect();
         }
       };
     });
+  }
+
+  _scheduleReconnect() {
+    if (this._closed || this._reconnectTimer || this._reconnectAttempts >= 6) return;
+    const delayMs = Math.min(8000, 1000 * Math.pow(2, this._reconnectAttempts));
+    this._reconnectAttempts += 1;
+    this._reconnectTimer = setTimeout(() => {
+      this._reconnectTimer = null;
+      if (!this._closed && (!this.ws || this.ws.readyState === WebSocket.CLOSED)) {
+        this.connectSignaling().catch(() => {});
+      }
+    }, delayMs);
   }
 
   _startPing() {
@@ -120,7 +140,7 @@ export class PeerConnectionManager {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
       }
-    }, 20000);
+    }, 12000);
   }
 
   _stopPing() {
@@ -290,20 +310,30 @@ export class PeerConnectionManager {
     }
   }
 
-  close() {
-    this._closed = true;
-    this._stopPing();
+  resetPeerConnection() {
+    this._remoteDescSet = false;
+    this._pendingCandidates = [];
     try {
       this.dc?.close();
     } catch {}
     try {
       this.pc?.close();
     } catch {}
+    this.dc = null;
+    this.pc = null;
+  }
+
+  close() {
+    this._closed = true;
+    this._stopPing();
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    this.resetPeerConnection();
     try {
       this.ws?.close();
     } catch {}
-    this.dc = null;
-    this.pc = null;
     this.ws = null;
   }
 }

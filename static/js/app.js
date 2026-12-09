@@ -166,6 +166,16 @@ function startCodeCountdown() {
         $("pairing-code").textContent = info.code;
         state.codeRemaining = info.expires_in;
         state.codeInterval = info.interval;
+        if (info.status === "pending_approval" && $("approval-banner").classList.contains("hidden")) {
+          const st = await fetchSessionStatus(state.sessionId, state.token).catch(() => null);
+          if (st && st.status === "pending_approval") {
+            state.peerPublicKey = st.receiver_public_key;
+            state.peerLabel = st.receiver_label || "Receiver";
+            $("approval-detail").textContent = `${state.peerLabel} wants to connect via ${st.join_method === "qr" ? "QR invitation" : "4-digit code"}.`;
+            $("approval-banner").classList.remove("hidden");
+            $("pairing-status-text").textContent = "Approval needed";
+          }
+        }
       } catch {
         state.codeRemaining = 5;
       }
@@ -233,6 +243,25 @@ async function handleCreateSession() {
 async function handleRegenerate() {
   if (!state.sessionId || !state.token) return;
   try {
+    // Reset peer, cipher, SAS, and WebRTC state for a clean new pairing
+    state.cipher = null;
+    state.peerPublicKey = null;
+    state.peerLabel = "Peer";
+    state.localSasConfirmed = false;
+    state.remoteSasConfirmed = false;
+    state.dataChannelOpen = false;
+    state.startedChatTransfers.clear();
+    state.connMgr?.resetPeerConnection();
+    state.transferEngine = null;
+    chatManager.clearSession();
+    $("chat-panel").classList.add("hidden");
+    $("btn-toggle-chat").classList.add("hidden");
+    $("chat-unread-badge").classList.add("hidden");
+
+    const senderSasBtn = $("btn-sender-confirm-sas");
+    senderSasBtn.disabled = false;
+    senderSasBtn.textContent = "Confirm Match & Send Files";
+
     state.localKeyObj = await generateEphemeralKeyPair();
     const regen = await regeneratePairing(state.sessionId, state.token, {
       senderPublicKey: state.localKeyObj.publicKeyString,
@@ -244,6 +273,13 @@ async function handleRegenerate() {
     $("pairing-code").textContent = regen.code;
     $("approval-banner").classList.add("hidden");
     $("sender-sas-box").classList.add("hidden");
+    $("pairing-status-text").textContent = "Waiting for receiver";
+    setConnectionBadge("Waiting for peer", "pending");
+
+    if (!state.connMgr || !state.connMgr.ws || state.connMgr.ws.readyState !== WebSocket.OPEN) {
+      await initSignaling("sender");
+    }
+
     renderQrInvitation();
     updateCodeCountdownUI();
     showToast("Pairing code & QR regenerated.", "info");
@@ -261,10 +297,24 @@ async function handleSenderApproval(approve) {
     });
     $("approval-banner").classList.add("hidden");
     if (!approve) {
+      state.peerPublicKey = null;
+      state.cipher = null;
       $("pairing-status-text").textContent = "Rejected peer";
       showToast("Peer request rejected.", "info");
       return;
     }
+
+    if (!state.connMgr || !state.connMgr.ws || state.connMgr.ws.readyState !== WebSocket.OPEN) {
+      await initSignaling("sender");
+    }
+    state.connMgr.resetPeerConnection();
+    state.cipher = null;
+    state.localSasConfirmed = false;
+    state.remoteSasConfirmed = false;
+    state.dataChannelOpen = false;
+    const senderSasBtn = $("btn-sender-confirm-sas");
+    senderSasBtn.disabled = false;
+    senderSasBtn.textContent = "Confirm Match & Send Files";
 
     $("pairing-status-text").textContent = "Connecting P2P...";
     setConnectionBadge("Connecting WebRTC...", "pending");
@@ -315,6 +365,15 @@ async function executeReceiverJoin(joinFn, hintSenderPk = null, wsUrl = null) {
 
     state.localKeyObj = await generateEphemeralKeyPair(forceAlgo);
     const res = await joinFn(state.localKeyObj.publicKeyString);
+
+    state.cipher = null;
+    state.localSasConfirmed = false;
+    state.remoteSasConfirmed = false;
+    state.dataChannelOpen = false;
+    state.startedChatTransfers.clear();
+    $("btn-receiver-confirm-sas").disabled = false;
+    $("btn-receiver-confirm-sas").textContent = "Confirm Match";
+    $("receiver-sas-box").classList.add("hidden");
 
     state.sessionId = res.session_id;
     state.token = res.receiver_token;
@@ -742,19 +801,44 @@ function bindEvents() {
   $("btn-approve").addEventListener("click", () => handleSenderApproval(true));
   $("btn-reject").addEventListener("click", () => handleSenderApproval(false));
 
-  $("btn-sender-confirm-sas").addEventListener("click", () => {
+  $("btn-sender-confirm-sas").addEventListener("click", async () => {
     state.localSasConfirmed = true;
     $("btn-sender-confirm-sas").disabled = true;
     $("btn-sender-confirm-sas").textContent = "Waiting for receiver SAS confirmation...";
-    state.connMgr?.sendSignaling("sas_confirm", { verified: true });
+    try {
+      if (state.connMgr && (!state.connMgr.ws || state.connMgr.ws.readyState !== WebSocket.OPEN)) {
+        await state.connMgr.connectSignaling();
+      }
+      state.connMgr?.sendSignaling("sas_confirm", { verified: true });
+    } catch (err) {
+      showToast(err.message, "error");
+    }
     maybeStartTransfer();
   });
 
-  $("btn-receiver-confirm-sas").addEventListener("click", () => {
+  $("btn-receiver-confirm-sas").addEventListener("click", async () => {
     state.localSasConfirmed = true;
     $("btn-receiver-confirm-sas").disabled = true;
     $("btn-receiver-confirm-sas").textContent = "SAS Confirmed";
-    state.connMgr?.sendSignaling("sas_confirm", { verified: true });
+    try {
+      if (state.connMgr && (!state.connMgr.ws || state.connMgr.ws.readyState !== WebSocket.OPEN)) {
+        await state.connMgr.connectSignaling();
+      }
+      state.connMgr?.sendSignaling("sas_confirm", { verified: true });
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (
+      document.visibilityState === "visible" &&
+      state.connMgr &&
+      !state.connMgr._closed &&
+      (!state.connMgr.ws || state.connMgr.ws.readyState === WebSocket.CLOSED)
+    ) {
+      state.connMgr.connectSignaling().catch(() => {});
+    }
   });
 
   $("btn-choose-save-dir").addEventListener("click", async () => {
