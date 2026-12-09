@@ -82,7 +82,13 @@ sanchar/
    ```
    Open `http://127.0.0.1:5000` in your browser.
 
-3. **Running with HTTPS / WSS (Required for non-localhost LAN/Internet)**:
+3. **Deploying to Render / Production (Single-Worker Threaded Gunicorn)**:
+   Because `InMemorySessionStore` holds ephemeral sessions in memory, run with **1 worker** and multiple threads for WebSockets:
+   ```bash
+   gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 100
+   ```
+
+4. **Running with HTTPS / WSS (Required for non-localhost LAN/Internet)**:
    Browsers require a secure context (`https://` and `wss://`) for Web Crypto (`crypto.subtle`) and `BarcodeDetector` on non-localhost origins.
    ```bash
    export SANCHAR_SSL_CERT=/path/to/cert.pem
