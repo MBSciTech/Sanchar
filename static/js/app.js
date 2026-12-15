@@ -717,9 +717,10 @@ async function closeCurrentSession() {
   stopCodeCountdown();
   stopApprovalPolling();
   stopQrScanner();
-  if (state.mode === "send" && state.sessionId && state.token) {
-    await deleteSession(state.sessionId, state.token);
-  }
+  const sid = state.sessionId;
+  const tok = state.token;
+  const isSend = state.mode === "send";
+
   state.connMgr?.close();
   state.connMgr = null;
   state.transferEngine = null;
@@ -736,6 +737,10 @@ async function closeCurrentSession() {
   $("chat-panel").classList.add("hidden");
   $("btn-toggle-chat").classList.add("hidden");
   $("chat-unread-badge").classList.add("hidden");
+
+  if (isSend && sid && tok) {
+    await deleteSession(sid, tok);
+  }
 
   $("pairing-active").classList.add("hidden");
   $("pairing-empty").classList.remove("hidden");

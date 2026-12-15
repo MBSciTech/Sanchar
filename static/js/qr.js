@@ -267,14 +267,16 @@ function placeDataAndMask(size, mat, isFunc, codewords) {
   for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
   const fmtBits = ((fmtData << 10) | rem) ^ 0x5412;
 
-  for (let i = 0; i <= 5; i++) mat[8][i] = (fmtBits >>> i) & 1;
-  mat[8][7] = (fmtBits >>> 6) & 1;
+  // Top-left format bits (MSB bit 14 at (8,0) down to LSB bit 0 at (0,8))
+  for (let i = 0; i <= 5; i++) mat[8][i] = (fmtBits >>> (14 - i)) & 1;
+  mat[8][7] = (fmtBits >>> 8) & 1;
   mat[8][8] = (fmtBits >>> 7) & 1;
-  mat[7][8] = (fmtBits >>> 8) & 1;
-  for (let i = 9; i < 15; i++) mat[14 - i][8] = (fmtBits >>> i) & 1;
+  mat[7][8] = (fmtBits >>> 6) & 1;
+  for (let i = 9; i < 15; i++) mat[14 - i][8] = (fmtBits >>> (14 - i)) & 1;
 
-  for (let i = 0; i < 8; i++) mat[size - 1 - i][8] = (fmtBits >>> i) & 1;
-  for (let i = 8; i < 15; i++) mat[8][size - 15 + i] = (fmtBits >>> i) & 1;
+  // Bottom-left (bits 14..8) and top-right (bits 7..0)
+  for (let i = 0; i < 7; i++) mat[size - 1 - i][8] = (fmtBits >>> (14 - i)) & 1;
+  for (let i = 7; i < 15; i++) mat[8][size - 15 + i] = (fmtBits >>> (14 - i)) & 1;
 }
 
 /**
