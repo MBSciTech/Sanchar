@@ -96,3 +96,29 @@ def test_signaling_rejects_unauthorized_and_unapproved():
     hub.handle_websocket(ws_big)
     assert ws_big.sent[0]["type"] == "error"
     assert "size limit" in ws_big.sent[0]["error"].lower()
+
+
+def test_signaling_buffers_messages_for_reconnecting_peer():
+    app = create_app({"TESTING": True})
+    store = app.extensions["sanchar_store"]
+    hub = app.extensions["sanchar_hub"]
+
+    s = store.create_session()
+    s.status = "approved"
+    s.receiver_token = "recv_tok_123456"
+
+    # Sender sends offer while receiver WebSocket is temporarily offline
+    ws_sender = _FakeWebSocket([
+        json.dumps({"type": "auth", "session_id": s.session_id, "role": "sender", "token": s.sender_token}),
+        json.dumps({"type": "offer", "msg_id": "offer-buf-01", "sdp": {"type": "offer", "sdp": "v=0"}}),
+    ])
+    hub.handle_websocket(ws_sender)
+
+    # Receiver connects afterwards and receives the buffered offer
+    ws_recv = _FakeWebSocket([
+        json.dumps({"type": "auth", "session_id": s.session_id, "role": "receiver", "token": s.receiver_token}),
+    ])
+    hub.handle_websocket(ws_recv)
+    assert ws_recv.sent[0]["type"] == "auth_ok"
+    assert ws_recv.sent[1]["type"] == "offer"
+    assert ws_recv.sent[1]["msg_id"] == "offer-buf-01"

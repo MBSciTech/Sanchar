@@ -16,6 +16,10 @@ from .security import (
 from .sessions import InMemorySessionStore
 
 
+MAX_PENDING_SIGNALING = 64
+BUFFERABLE_TYPES = frozenset({"offer", "answer", "ice", "sas_confirm", "approval_result", "join_request"})
+
+
 class SignalingHub:
     """Routes authenticated WebRTC signaling messages between paired peers."""
 
@@ -23,12 +27,17 @@ class SignalingHub:
         self.store = store
         self.replay_guard = ReplayGuard()
         self._connections: dict[str, dict[str, Any]] = {}
+        self._pending: dict[str, dict[str, list[dict[str, Any]]]] = {}
         self._lock = threading.RLock()
 
-    def register(self, session_id: str, role: str, ws: Any) -> None:
+    def register(self, session_id: str, role: str, ws: Any) -> list[dict[str, Any]]:
         with self._lock:
             peers = self._connections.setdefault(session_id, {})
             peers[role] = ws
+            queued = self._pending.get(session_id, {}).pop(role, [])
+            if session_id in self._pending and not self._pending[session_id]:
+                del self._pending[session_id]
+            return queued
 
     def unregister(self, session_id: str, role: str, ws: Any) -> None:
         other_ws = None
@@ -51,13 +60,18 @@ class SignalingHub:
     def send_to_peer(self, session_id: str, target_role: str, payload: dict[str, Any]) -> bool:
         with self._lock:
             ws = self._connections.get(session_id, {}).get(target_role)
-        if ws is None:
-            return False
+            if ws is None:
+                if payload.get("type") in BUFFERABLE_TYPES:
+                    q = self._pending.setdefault(session_id, {}).setdefault(target_role, [])
+                    if len(q) < MAX_PENDING_SIGNALING:
+                        q.append(payload)
+                return False
         return self._safe_send(ws, payload)
 
     def close_session_sockets(self, session_id: str) -> None:
         with self._lock:
             peers = self._connections.pop(session_id, {})
+            self._pending.pop(session_id, None)
         for ws in peers.values():
             try:
                 ws.close()
@@ -146,13 +160,16 @@ class SignalingHub:
 
                     session_id = req_sid
                     role = req_role
-                    self.register(session_id, role, ws)
+                    queued = self.register(session_id, role, ws)
                     self._safe_send(ws, {
                         "type": "auth_ok",
                         "session_id": session_id,
                         "role": role,
                         "status": session.status,
                     })
+
+                    for item in queued:
+                        self._safe_send(ws, item)
 
                     # Notify peer if the other side is already waiting
                     other_role = "receiver" if role == "sender" else "sender"

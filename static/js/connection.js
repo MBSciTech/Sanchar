@@ -45,6 +45,7 @@ export class PeerConnectionManager {
     this._remoteDescSet = false;
     this._pingTimer = null;
     this._reconnectTimer = null;
+    this._iceRestartTimer = null;
     this._reconnectAttempts = 0;
     this._closed = false;
   }
@@ -184,21 +185,20 @@ export class PeerConnectionManager {
       const state = pc.iceConnectionState;
       this.onConnectionState(state);
       if (state === "connected" || state === "completed") {
+        this._clearIceRestartTimer();
         await this._inspectConnectionPath();
+      } else if (state === "disconnected" && this.role === "sender" && !this._closed) {
+        this._scheduleIceRestart(4000);
       } else if (state === "failed" && this.role === "sender" && !this._closed) {
-        try {
-          const offer = await pc.createOffer({ iceRestart: true });
-          await pc.setLocalDescription(offer);
-          this.sendSignaling("offer", { sdp: pc.localDescription.toJSON() });
-        } catch (err) {
-          this.onError(err);
-        }
+        this._clearIceRestartTimer();
+        await this._triggerIceRestart();
       }
     };
 
     pc.onconnectionstatechange = () => {
       this.onConnectionState(pc.connectionState);
       if (pc.connectionState === "connected") {
+        this._clearIceRestartTimer();
         this._inspectConnectionPath();
       }
     };
@@ -310,7 +310,39 @@ export class PeerConnectionManager {
     }
   }
 
+  _clearIceRestartTimer() {
+    if (this._iceRestartTimer) {
+      clearTimeout(this._iceRestartTimer);
+      this._iceRestartTimer = null;
+    }
+  }
+
+  _scheduleIceRestart(delayMs) {
+    if (this._iceRestartTimer || this._closed) return;
+    this._iceRestartTimer = setTimeout(() => {
+      this._iceRestartTimer = null;
+      if (this.pc && this.pc.iceConnectionState === "disconnected" && !this._closed) {
+        this._triggerIceRestart();
+      }
+    }, delayMs);
+  }
+
+  async _triggerIceRestart() {
+    if (!this.pc || this._closed) return;
+    try {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+        await this.connectSignaling();
+      }
+      const offer = await this.pc.createOffer({ iceRestart: true });
+      await this.pc.setLocalDescription(offer);
+      this.sendSignaling("offer", { sdp: this.pc.localDescription.toJSON() });
+    } catch (err) {
+      this.onError(err);
+    }
+  }
+
   resetPeerConnection() {
+    this._clearIceRestartTimer();
     this._remoteDescSet = false;
     this._pendingCandidates = [];
     try {

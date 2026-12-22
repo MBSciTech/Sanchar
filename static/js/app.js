@@ -489,16 +489,22 @@ async function initSignaling(role, wsUrl = null) {
         state.remoteSasConfirmed = true;
         maybeStartTransfer();
       } else if (msg.type === "peer_disconnected") {
-        chatManager.handleDisconnected("Peer disconnected from signaling.");
-        showToast("Peer disconnected from signaling.", "error");
+        if (!state.dataChannelOpen) {
+          showToast("Peer signaling reconnecting...", "info");
+        }
       }
     },
     onConnectionState: (connState) => {
       if (connState === "connected" || connState === "completed") {
         setConnectionBadge("P2P Connected", "connected");
+      } else if (connState === "disconnected") {
+        setConnectionBadge("Reconnecting...", "pending");
       } else if (connState === "failed" || connState === "closed") {
         setConnectionBadge("Disconnected", "error");
         chatManager.handleDisconnected("Peer connection closed.");
+        if (connState === "failed" && !iceConfig.turnConfigured) {
+          showToast("P2P failed (strict NAT/firewall). Configure SANCHAR_TURN_URLS for relay fallback.", "error");
+        }
       }
     },
     onConnectionPath: (pathInfo) => {

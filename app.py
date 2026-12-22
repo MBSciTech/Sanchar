@@ -33,7 +33,7 @@ def _parse_ice_servers() -> dict[str, Any]:
     """Build WebRTC iceServers configuration from environment variables."""
     stun_raw = os.environ.get(
         "SANCHAR_STUN_URLS",
-        "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302",
+        "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302,stun:stun.cloudflare.com:3478",
     )
     stun_urls = [u.strip() for u in stun_raw.split(",") if u.strip()]
     ice_servers: list[dict[str, Any]] = []
